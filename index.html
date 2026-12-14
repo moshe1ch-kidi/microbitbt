@@ -4280,7 +4280,8 @@ function smxUse(code){
       if (/^\S/.test(l)) inGen = false;
       if (inGen && /^\s+(music\.(play|pitch)|audio\.play)\(/.test(l)) L[i] = l.replace(/^(\s+)/, '$1yield ');
     }
-    for (let i = L.length - 1; i >= 0; i--) if (/^_run\(/.test(L[i])) { L[i] = L[i].replace(/^_run\(/, '_sim_start('); break; }
+    /* the last "_run(" at the start of a line or after ";" (the Sensors window adds its reading on that line) */
+    for (let i = L.length - 1; i >= 0; i--) if (/(^|;\s*)_run\(/.test(L[i])) { L[i] = L[i].replace(/(^|;\s*)_run\((?!.*(^|;\s*)_run\()/, '$1_sim_start('); break; }
     return L.join('\n');
   }
   const USES = {tilt: /accelerometer\./, light: /read_light_level/, temp: /\btemperature\(/, sound: /microphone\./,
@@ -4295,8 +4296,9 @@ function smxUse(code){
     for (let i = 0; i < 25; i++) { const v = +f[i] || 0; ledEls[i].style.opacity = v ? (0.25 + v * 0.75 / 9).toFixed(2) : ''; ledEls[i].classList.toggle('on', v > 0); }
   }
   const setState = (t, kind) => { $('simState').textContent = t; $('simState').dataset.k = kind || ''; };
+  const simEnded = () => { if (S.stream && S.stream.sim) S.stream = null; };
   function simDone(err){
-    simOn = false; clearTimeout(timer);
+    simOn = false; clearTimeout(timer); simEnded();
     $('simStop').disabled = true; $('simRun').disabled = false;
     outFlush();
     if (err) {
@@ -4310,7 +4312,7 @@ function smxUse(code){
   function simStop(byUser){
     runId++;
     const was = simOn;
-    simOn = false; clearTimeout(timer); stopSound();
+    simOn = false; clearTimeout(timer); stopSound(); simEnded();
     $('simStop').disabled = true; $('simRun').disabled = false;
     if (was && byUser) { outFlush(); log(T('Stopped.'), 'info'); setState(T('Stopped.'), ''); }
   }
@@ -4325,14 +4327,19 @@ function smxUse(code){
   async function simRun(){
     watchReset();
     if ($('clearOnRun').checked) clearLog();
-    if (!hasStart()) { showTab('p-log'); noStartHelp(); return; }
+    /* the Sensors window's own reading program (S.override) runs here too, so it shows the simulator's sensors */
+    const mon = S.override;
+    if (!mon && !hasStart()) { showTab('p-log'); noStartHelp(); return; }
     simStop(false);
     const id = runId;
     audioUp();
     showTab('p-sim');
     $('simErr').hidden = true;
     let code;
-    try { code = program(); } catch (e) { log(String(e.message || e), 'err'); return; }
+    try {
+      if (mon) code = mon.replace(/for _w in _mon\(\):\n\s+sleep\(_w\)\s*$/, '_run(_mon())\n');
+      else { code = program(); if (window.monWrap) code = window.monWrap(code); }
+    } catch (e) { log(String(e.message || e), 'err'); return; }
     for (const [k, re] of Object.entries(USES)) pane.querySelectorAll('.sr[data-s="' + k + '"]').forEach(r => r.classList.toggle('show', re.test(code)));
     tiltByMouse = USES.tilt.test(code);
     $('simCtl').classList.toggle('any', Object.values(USES).some(re => re.test(code)));
@@ -4350,9 +4357,11 @@ function smxUse(code){
     mp.registerJsModule('simjs', API);
     for (const [name, src] of Object.entries(SIMPY)) mp.FS.writeFile('/' + name + '.py', src);
     t0 = performance.now(); simOn = true;
+    /* "a program is running", as the Sensors window and Stop understand it */
+    S.stream = {phase: 'sim', sim: true}; S.userRun = !mon;
     $('simStop').disabled = false; $('simRun').disabled = true;
     setState(T('Running in the simulator'), 'run');
-    log(T('Running in the simulator (no micro:bit connected).'), 'info');
+    if (!mon) log(T('Running in the simulator (no micro:bit connected).'), 'info');
     try { mp.runPython('import sys\nsys.path.insert(0, "/")\n' + SCHED + simCode(code)); }
     catch (e) { paint(); return simDone(e); }
     step = mp.globals.get('_sim_step'); frame = mp.globals.get('_sim_frame');
