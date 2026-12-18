@@ -2250,8 +2250,9 @@ function program(){ return 'from microbit import *\ndisplay.clear()\n' + P.works
 
 let saved = null;
 try { saved = localStorage.getItem('led-workshop-project'); } catch(e) {}
-try { if (saved) Blockly.serialization.workspaces.load(JSON.parse(saved), ws); else loadXml(EXAMPLES['Hello world']); }
-catch(e) { loadXml(EXAMPLES['Hello world']); }
+/* First open: the bench starts empty. A saved project comes back as it was. */
+try { if (saved) Blockly.serialization.workspaces.load(JSON.parse(saved), ws); }
+catch(e) { ws.clear(); }
 
 let tCode;
 ws.addChangeListener(e => {
